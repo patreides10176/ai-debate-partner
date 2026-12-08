@@ -23,14 +23,23 @@ dev = [
     "ruff>=0.8",
 ]
 
+[project.scripts]
+debate-partner = "app.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "backend"}
+
 [tool.setuptools.packages.find]
-where = ["."]
+where = ["backend"]
 include = ["app*"]
+
+[tool.setuptools.package-data]
+app = ["static/**/*"]
 
 [tool.ruff]
 line-length = 100
 target-version = "py311"
-src = ["app", "tests"]
+src = ["backend/app", "backend/tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
@@ -39,5 +48,5 @@ select = ["E", "F", "I", "UP", "B"]
 extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Path"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["backend/tests"]
 addopts = "-q"

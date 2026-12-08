@@ -1,5 +1,19 @@
 # Debate Partner
 
+On Fedora 44, install it and start it. The command needs no API key. The mock opponent is the default.
+
+```bash
+sudo dnf install -y pipx git && pipx install "git+https://github.com/patreides10176/ai-debate-partner.git"
+```
+
+```bash
+debate-partner
+```
+
+That opens http://127.0.0.1:8000. The first run writes `~/.config/debate-partner/config.env` and prints the path. Put a Grok, Claude, or GPT key there if you want a live model. The database is `~/.local/share/debate-partner/debate.db`, not inside the install. If the shell cannot find `debate-partner`, open a new terminal, or run `~/.local/bin/debate-partner`.
+
+`debate-partner --show-config` prints the config path. `--port`, `--host`, and `--no-browser` change how it listens. `--version` prints the version. Same-machine use does not need a firewall change. For other machines on the LAN, start with `--host 0.0.0.0` and open the port: `sudo firewall-cmd --add-port=8000/tcp --permanent && sudo firewall-cmd --reload`.
+
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/patreides10176/ai-debate-partner/actions/workflows/ci.yml/badge.svg)](https://github.com/patreides10176/ai-debate-partner/actions/workflows/ci.yml)
 [![Python 3.14](https://img.shields.io/badge/python-3.14-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
@@ -25,11 +39,11 @@ Debate Partner is a local web app for arguing with a prepared opponent. You choo
 | Data | SQLite via SQLAlchemy 2 | One file, real relational tables, no separate database service for the MVP. |
 | Contracts | Pydantic v2 | Request bodies and the analysis JSON the model must return. |
 | Models | A small provider interface | One debate loop. Mock, Grok, Claude, and GPT are adapters behind it. |
-| UI | React 19, TypeScript, Vite 6 | Four screens, a fast dev server, and a static build the Compose file can serve. |
+| UI | React 19, TypeScript, Vite 6 | Four screens. The production build is committed into the Python package, so installing does not need Node. |
 
-## Prerequisites
+## Development setup
 
-Fedora 44 is the primary path. These packages were installed and used on the `fedora:44` container image (`fedora:44`, Python 3.14.10, Node.js 22.23.1). The app accepts Python 3.11 or newer. GitHub Actions still tests Python 3.12 and Node.js 22 on Ubuntu.
+The sections below are for working on the source. They are not required to use the app. Fedora 44's `python3` is 3.14 and includes `venv`. GitHub Actions tests Python 3.12 and Node.js 22 on Ubuntu. Node is only for rebuilding the UI.
 
 `python3` on Fedora includes the `venv` module. There is no separate `python3-venv` package to install.
 
@@ -97,19 +111,31 @@ npx vite --host 0.0.0.0 --port 5173
 
 The Vite server proxies `/api`, so a browser on another machine can use port 5173 without a CORS change. Add that machine's origin to `CORS_ORIGINS` only if it calls the API directly.
 
-## Installation
+## Development install
 
-Clone the repository and create a local env file from the example. The example contains no secrets.
+Clone the repository and create a local env file from the example. The example contains no secrets. Run these commands from the repository root.
 
 ```bash
 git clone https://github.com/patreides10176/ai-debate-partner.git
 cd ai-debate-partner
 cp .env.example .env
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ".[dev]"
 ```
+
+Frontend dependencies, only when you change the UI:
+
+```bash
+cd frontend
+npm ci
+```
+
+`npm ci` installs the exact versions in `package-lock.json`. `npm run build` writes the production UI to `backend/app/static`, which is part of the Python package. Commit that directory when the UI changes.
 
 ### Environment variables
 
-The backend reads `.env` from the repository root when you start it from `backend/`. Restart the API process after you change the file. Uvicorn's reloader watches Python files, not `.env`.
+In development the process reads `.env` from the repository root. The installed `debate-partner` command reads `~/.config/debate-partner/config.env` instead, and stores SQLite under `~/.local/share/debate-partner/` unless `DATABASE_URL` is set. Restart after you change either file. Uvicorn's reloader watches Python files, not env files.
 
 | Variable | Example | Purpose |
 | --- | --- | --- |
@@ -119,39 +145,16 @@ The backend reads `.env` from the repository root when you start it from `backen
 | `LLM_BASE_URL` | *(empty)* | Optional override of the provider base URL. Leave empty to use the default for Grok, Anthropic, or OpenAI. |
 | `LLM_TIMEOUT_SECONDS` | `60` | HTTP timeout, in seconds, for a live model call. |
 | `RESEARCH_PROVIDER` | `mock` | Source retriever. `mock` is the only adapter shipped in this MVP. |
-| `DATABASE_URL` | `sqlite:///./data/debate.db` | SQLAlchemy database URL. The SQLite path is relative to the `backend/` working directory. The file is created on startup. |
+| `DATABASE_URL` | `sqlite:///./data/debate.db` | SQLAlchemy URL for a development checkout. The installed command uses `~/.local/share/debate-partner/debate.db` when this is unset. |
 | `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Comma-separated browser origins allowed to call the API directly. The Vite dev server uses these. |
-
-### Backend
-
-From the repository root:
-
-```bash
-cd backend
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -e ".[dev]"
-```
-
-### Frontend
-
-From the repository root, in a second terminal (the first one is now inside `backend/` with the virtualenv active):
-
-```bash
-cd frontend
-npm ci
-```
-
-`npm ci` installs the exact versions in `package-lock.json`.
 
 ## Run in development
 
 Use two terminals. Both commands keep running until you stop them with Ctrl+C.
 
-Terminal 1, from the repository root:
+Terminal 1, from the repository root, with the virtualenv activated:
 
 ```bash
-cd backend
 source .venv/bin/activate
 python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
@@ -271,7 +274,7 @@ The locator line starts with `mock://`. The last line is `1`.
 
 ## Plug in Grok, Claude, or GPT
 
-Keep `RESEARCH_PROVIDER=mock` until you add a search adapter. Set the model variables in `.env`, then restart the API (or recreate the Compose API container).
+Keep `RESEARCH_PROVIDER=mock` until you add a search adapter. For the installed app, edit the config file printed at startup (`debate-partner --show-config`) and start the command again. In a development checkout, set the same variables in `.env` and restart uvicorn.
 
 Grok, through the xAI OpenAI-compatible API:
 
@@ -317,12 +320,11 @@ To use a real search tool later, implement `ResearchProvider.retrieve` in `backe
 
 ## Tests and lint
 
-From the repository root, with the backend virtualenv activated:
+From the repository root, with the virtualenv activated:
 
 ```bash
-cd backend
 source .venv/bin/activate
-python -m ruff check .
+python -m ruff check backend
 python -m pytest
 ```
 
@@ -334,28 +336,37 @@ npm run lint
 npm run build
 ```
 
-`npm run lint` is `tsc --noEmit`. `npm run build` typechecks and writes `frontend/dist/`. CI runs the same four commands on Ubuntu with Python 3.12 and Node.js 22. On Fedora 44 the same commands run under Python 3.14 and the `nodejs22` package.
+`npm run lint` is `tsc --noEmit`. `npm run build` typechecks and writes `backend/app/static`. CI fails if that committed build does not match a fresh `npm run build`. CI runs the Python checks on Ubuntu with Python 3.12 and Node.js 22.
 
-The pytest suite uses the mock provider and a temporary SQLite file. It covers the debate loop and mock citations, analysis validation and profile updates, and memory injection into the next debate's prompt.
+The pytest suite uses the mock provider and a temporary SQLite file. It covers the debate loop and mock citations, analysis validation and profile updates, memory injection into the next debate's prompt, and that the packaged server returns the built UI.
 
 ## Project structure
 
 ```
 .
+├── .dockerignore
 ├── .env.example
 ├── .github/workflows/ci.yml
 ├── .gitignore
 ├── docker-compose.yml
 ├── LICENSE
+├── pyproject.toml
 ├── README.md
 ├── backend
 │   ├── .dockerignore
 │   ├── Dockerfile
 │   ├── README.md
-│   ├── pyproject.toml
 │   ├── app
 │   │   ├── __init__.py
+│   │   ├── cli.py
 │   │   ├── main.py
+│   │   ├── runtime.py
+│   │   ├── static
+│   │   │   ├── favicon.svg
+│   │   │   ├── index.html
+│   │   │   └── assets
+│   │   │       ├── index-AX_pABrH.js
+│   │   │       └── index-C51VZeS4.css
 │   │   ├── api
 │   │   │   ├── __init__.py
 │   │   │   ├── deps.py
@@ -494,7 +505,7 @@ Errors use FastAPI's `{"detail": "..."}` shape. An unknown id is `404`. A turn o
 Issues and pull requests are welcome. Please:
 
 1. Branch from `main`.
-2. Run `python -m ruff check .` and `python -m pytest` in `backend/` with the dev extra installed.
+2. From the repository root, with the dev extra installed, run `python -m ruff check backend` and `python -m pytest`.
 3. Run `npm run lint` and `npm run build` in `frontend/`.
 4. Open a pull request that describes the behavior change.
 
