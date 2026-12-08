@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/patreides10176/ai-debate-partner/actions/workflows/ci.yml/badge.svg)](https://github.com/patreides10176/ai-debate-partner/actions/workflows/ci.yml)
-[![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/release/python-3120/)
+[![Python 3.14](https://img.shields.io/badge/python-3.14-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![Node.js 22](https://img.shields.io/badge/node.js-22-339933?logo=nodedotjs&logoColor=white)](https://nodejs.org/)
 
 Debate Partner is a local web app for arguing with a prepared opponent. You choose a topic and a stance. The partner takes the other side, cites the sources it was given, and remembers the weak spots from earlier debates. When you close a session it writes a structured review and folds that review into your rhetorical profile.
@@ -21,7 +21,7 @@ Debate Partner is a local web app for arguing with a prepared opponent. You choo
 
 | Piece | Choice | Why |
 | --- | --- | --- |
-| API | Python 3.12, FastAPI | Typed HTTP routes and an OpenAPI document with little boilerplate. |
+| API | Python 3.11 or newer, FastAPI | Typed HTTP routes and an OpenAPI document with little boilerplate. Fedora 44's `python3` is 3.14. |
 | Data | SQLite via SQLAlchemy 2 | One file, real relational tables, no separate database service for the MVP. |
 | Contracts | Pydantic v2 | Request bodies and the analysis JSON the model must return. |
 | Models | A small provider interface | One debate loop. Mock, Grok, Claude, and GPT are adapters behind it. |
@@ -29,19 +29,15 @@ Debate Partner is a local web app for arguing with a prepared opponent. You choo
 
 ## Prerequisites
 
-Versions below are what CI installs and what this guide was run against.
+Fedora 44 is the primary path. These packages were installed and used on the `fedora:44` container image (`fedora:44`, Python 3.14.10, Node.js 22.23.1). The app accepts Python 3.11 or newer. GitHub Actions still tests Python 3.12 and Node.js 22 on Ubuntu.
 
-- Python 3.12 (the package also accepts 3.11 or newer)
-- Node.js 22, which includes npm 10
-- Docker Engine with the Compose v2 plugin, only if you use the container path
-- A shell that can `source` a virtualenv (`bash` or `zsh`)
-
-Debian and Ubuntu ship Python without the `venv` module. Install it once before the backend setup:
+`python3` on Fedora includes the `venv` module. There is no separate `python3-venv` package to install.
 
 ```bash
-sudo apt-get update
-sudo apt-get install -y python3.12-venv
+sudo dnf install -y python3 python3-pip git nodejs22 nodejs22-npm podman podman-compose curl
 ```
+
+`nodejs22` pulls the `node` and `npm` commands (Node.js 22 and npm 10). Fedora 44 also has `nodejs24`. This guide uses 22 so local Node matches CI and `package-lock.json`.
 
 Check:
 
@@ -49,10 +45,57 @@ Check:
 python3 --version
 node --version
 npm --version
-docker compose version
+podman-compose version
 ```
 
-`docker compose version` is only required for the Compose section.
+`podman-compose version` is only required for the container section.
+
+### Other operating systems
+
+Debian and Ubuntu do not put `venv` in the base `python3` package, so install it explicitly. The `nodejs` package in those repos is often older than 22. Install Node.js 22 from Node's packages or a version manager, then confirm `node --version` prints v22.
+
+```bash
+sudo apt-get update
+sudo apt-get install -y python3 python3-pip python3-venv git curl
+```
+
+On macOS, Homebrew's `python3` includes `venv`:
+
+```bash
+brew install python node podman
+```
+
+### Firewall
+
+Traffic to `127.0.0.1` does not pass through firewalld. The dev servers in this guide bind to `127.0.0.1`, and opening `http://127.0.0.1:5173` or `http://127.0.0.1:8000` on the same machine needs no firewall change.
+
+firewalld does filter connections from other machines. The published Compose ports and a dev server bound to `0.0.0.0` are reachable on the LAN only after you open the port. Fedora Workstation and Server run firewalld already. For the dev UI and API:
+
+```bash
+sudo firewall-cmd --add-port=5173/tcp --permanent
+sudo firewall-cmd --add-port=8000/tcp --permanent
+sudo firewall-cmd --reload
+```
+
+For Compose, open the published UI port (and `8000/tcp` only if other machines call the API directly):
+
+```bash
+sudo firewall-cmd --add-port=8080/tcp --permanent
+sudo firewall-cmd --add-port=8000/tcp --permanent
+sudo firewall-cmd --reload
+```
+
+The `npm run dev` script and the uvicorn command below listen on `127.0.0.1` only, so a firewall opening is not enough for LAN clients. Bind the wider address as well:
+
+```bash
+python -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+```
+
+```bash
+npx vite --host 0.0.0.0 --port 5173
+```
+
+The Vite server proxies `/api`, so a browser on another machine can use port 5173 without a CORS change. Add that machine's origin to `CORS_ORIGINS` only if it calls the API directly.
 
 ## Installation
 
@@ -132,26 +175,48 @@ curl -fsS http://127.0.0.1:8000/api/health
 
 You should see `"llm_provider":"mock"`.
 
-### Docker Compose
+### Containers
 
-From the repository root, after `cp .env.example .env`:
+From the repository root, after `cp .env.example .env`. Podman is the default on Fedora. The same `docker-compose.yml` works with Docker Compose.
+
+Podman:
+
+```bash
+podman-compose up --build
+```
+
+```bash
+podman-compose down
+```
+
+Docker, after the engine is installed:
 
 ```bash
 docker compose up --build
 ```
 
-- App: http://127.0.0.1:8080
-- API: http://127.0.0.1:8000/api/health
-
-Compose serves the built frontend on port 8080 and proxies `/api` to the API container. It overrides `DATABASE_URL` to `sqlite:////data/debate.db` and stores that file in the `debate-data` volume, so the database survives a rebuild.
-
-Stop the containers with Ctrl+C, then remove them:
-
 ```bash
 docker compose down
 ```
 
-After you edit `.env`, stop Compose and run `docker compose up --build` again so the API process picks up the new variables.
+- App: http://127.0.0.1:8080
+- API: http://127.0.0.1:8000/api/health
+
+Compose serves the built frontend on port 8080 and proxies `/api` to the API container. It overrides `DATABASE_URL` to `sqlite:////data/debate.db` and stores that file in the named volume `debate-data`, so the database survives a rebuild.
+
+That volume is not a bind mount of a directory on the host. Podman applies an SELinux label to named volumes, so the compose file does not set `:z` or `:Z`. Those suffixes are for host-path bind mounts. If you change `debate-data` to a host directory, append `:Z` (private label for this container), for example `./backend/data:/data:Z`. Without it, SELinux on Fedora denies the write and the API fails to create the SQLite file.
+
+`podman-compose up` and `docker compose up` keep running until you stop them with Ctrl+C. Run the matching `down` command after that. After you edit `.env`, run the same `up --build` command again so the API process reads the new variables.
+
+Docker CE is the alternative to Podman. Fedora's dnf5 accepts the upstream repo directly (`config-manager` is built in; `dnf-plugins-core` is not required):
+
+```bash
+sudo dnf config-manager addrepo --from-repofile=https://download.docker.com/linux/fedora/docker-ce.repo
+sudo dnf install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
+sudo systemctl enable --now docker
+```
+
+On a stock Fedora install your user is not in the `docker` group until you add it and log in again. Until then, `sudo docker compose up --build` is the command that works. Rootless Podman does not need that group.
 
 ## Usage
 
@@ -269,7 +334,7 @@ npm run lint
 npm run build
 ```
 
-`npm run lint` is `tsc --noEmit`. `npm run build` typechecks and writes `frontend/dist/`. CI runs the same four commands on Ubuntu with Python 3.12 and Node.js 22.
+`npm run lint` is `tsc --noEmit`. `npm run build` typechecks and writes `frontend/dist/`. CI runs the same four commands on Ubuntu with Python 3.12 and Node.js 22. On Fedora 44 the same commands run under Python 3.14 and the `nodejs22` package.
 
 The pytest suite uses the mock provider and a temporary SQLite file. It covers the debate loop and mock citations, analysis validation and profile updates, and memory injection into the next debate's prompt.
 
