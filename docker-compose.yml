@@ -1,3 +1,7 @@
+# Named volume, not a bind mount of a host directory. Podman labels named
+# volumes for SELinux itself, so this file does not use a :z or :Z suffix.
+# If you replace debate-data with a host path, append :Z on that mount
+# (for example ./backend/data:/data:Z) or the container cannot write the database.
 services:
   api:
     build: ./backend
